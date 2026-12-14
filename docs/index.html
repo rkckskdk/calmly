@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="time-release" content="20261214-github" />
+    <meta name="description" content="계획과 기록 사이의 빈 시간을 놓치지 않는 개인 시간 타임라인" />
+    <title>Time</title>
+    <link rel="icon" href="icons/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/time-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/time-180.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="styles.css?v=20261214-github" />
+  </head>
+  <body class="onboarding-mode">
+    <main class="onboarding" id="onboarding" aria-live="polite"></main>
+    <main class="app-shell" aria-label="Time 일정 타임라인">
+      <button class="comparison-button" id="comparison-button" type="button" aria-label="계획과 실제 비교 열기"></button>
+      <div class="top-actions" aria-label="도구">
+        <button class="icon-button" id="connect-button" type="button" aria-label="설정" aria-expanded="false" aria-controls="connection-panel">
+          <span class="notification-unread-dot" id="notification-unread-dot" aria-hidden="true" hidden></span>
+        </button>
+        <section class="floating-panel connection-panel" id="connection-panel" aria-label="설정" hidden>
+          <details class="settings-category" id="calendar-settings-category">
+            <summary>캘린더 연동</summary>
+            <div class="settings-category-content">
+              <div class="panel-actions">
+                <button id="google-connect" class="primary-action" type="button" hidden>Google Calendar 연결</button>
+                <button id="google-disconnect" class="secondary-action" type="button" hidden>이 기기 연결 해제</button>
+              </div>
+              <section class="calendar-selector" id="calendar-selector" aria-label="표시할 캘린더" hidden>
+                <button class="calendar-selector-toggle" id="calendar-selector-toggle" type="button" aria-expanded="false" aria-controls="calendar-selector-list">
+                  <span id="calendar-selected-name">캘린더 선택</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m7.5 9.5 4.5 4.5 4.5-4.5" /></svg>
+                </button>
+                <div class="calendar-selector-list" id="calendar-selector-list" role="listbox" aria-label="표시할 캘린더 목록" hidden></div>
+              </section>
+              <button class="secondary-action calendar-pattern-analysis" id="calendar-pattern-analysis" type="button" hidden>내 캘린더 패턴 분석</button>
+            </div>
+          </details>
+          <details class="settings-category" id="display-settings-category">
+            <summary>표시</summary>
+            <form class="date-caption-setting" id="date-caption-setting" hidden>
+              <label class="date-caption-setting-label" for="date-caption-input">날짜 아래 문구</label>
+              <div class="date-caption-setting-row">
+                <input id="date-caption-input" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="짧은 멘트" aria-label="날짜 아래 문구" />
+                <button class="secondary-action date-caption-save" id="date-caption-save" type="submit">저장</button>
+              </div>
+            </form>
+          </details>
+          <details class="settings-category" id="experiment-settings-category">
+            <summary>실험실</summary>
+            <div class="settings-category-content">
+              <section class="automation-setting" id="auto-lesson-extension-setting" aria-label="수업 자동 변경" hidden>
+                <label class="automation-toggle" for="auto-lesson-extension">
+                  <span>45분 수업 자동 60분</span>
+                  <input id="auto-lesson-extension" type="checkbox" />
+                </label>
+              </section>
+              <section class="notification-test-setting" id="notification-test-setting" aria-label="휴대폰 알림" hidden>
+                <p class="notification-test-status" id="notification-test-status" aria-live="polite"></p>
+                <a id="notification-test" class="secondary-action ntfy-subscribe" href="#" target="_blank" rel="noopener">ntfy 앱에서 알림 구독</a>
+              </section>
+            </div>
+          </details>
+          <div class="settings-notifications">
+            <div class="notification-list" id="record-status" aria-live="polite">새로운 알림이 없어요</div>
+          </div>
+        </section>
+      </div>
+
+      <section class="timeline-shell" aria-label="연속 타임라인">
+        <header class="timeline-header">
+          <div class="date-navigation" aria-label="날짜 이동">
+            <button class="date-label" id="date-label" type="button" aria-label="선택한 날짜, 좌우로 밀어 날짜 이동"></button>
+            <div class="date-caption" id="date-caption" aria-live="polite" hidden></div>
+            <div class="header-status" id="header-status" aria-live="polite"></div>
+          </div>
+        </header>
+
+        <div class="all-day-row" id="all-day-row" hidden aria-label="종일 일정"></div>
+
+        <div class="timeline-scroll" id="timeline-scroll">
+          <aside class="time-axis" id="time-axis" aria-label="시간"></aside>
+          <section class="schedule-column" aria-label="일정">
+            <div class="timeline-canvas" id="timeline-canvas">
+              <div class="schedule-grid" id="schedule-grid"></div>
+              <div class="missing-layer" id="missing-layer" aria-label="미기록 시간"></div>
+              <div class="event-layer" id="event-layer" aria-label="Google Calendar 일정"></div>
+              <div class="day-divider-layer" id="day-divider-layer" aria-hidden="true"></div>
+              <div class="selection-layer" id="selection-layer" aria-hidden="true"></div>
+              <div class="now-line" id="now-line" hidden aria-hidden="true"><span>지금</span></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="comparison-screen" id="comparison-screen" aria-label="계획과 실제 기록 비교" hidden>
+        <header class="comparison-header">
+          <button class="comparison-back" id="comparison-back" type="button" aria-label="타임라인으로 돌아가기">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m14.5 5-7 7 7 7" /></svg>
+          </button>
+          <button class="comparison-date-label" id="comparison-date-label" type="button" aria-label="오늘과 과거 날짜, 좌우로 밀어 날짜 이동"></button>
+        </header>
+        <div class="comparison-columns" id="comparison-columns" aria-live="polite">
+          <section class="comparison-column" aria-label="오전 10시 계획">
+            <h2>10시</h2>
+            <div class="comparison-all-day" id="comparison-plan-all-day" hidden></div>
+            <div class="comparison-canvas" id="comparison-plan-canvas">
+              <p class="comparison-empty" id="comparison-plan-empty" hidden>10시 기록 없음</p>
+            </div>
+          </section>
+          <aside class="comparison-axis" id="comparison-axis" aria-label="시간"></aside>
+          <section class="comparison-column" aria-label="실제 기록">
+            <h2>실제</h2>
+            <div class="comparison-all-day" id="comparison-actual-all-day" hidden></div>
+            <div class="comparison-canvas" id="comparison-actual-canvas">
+              <p class="comparison-empty" id="comparison-actual-empty" hidden>기록 없음</p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <aside class="picker-drawer" id="picker-drawer" aria-label="일정 입력" hidden>
+        <div class="drawer-handle" aria-hidden="true"></div>
+        <div class="picker-header">
+          <div>
+            <div class="picker-event-title-row">
+              <h2 id="picker-time">시간을 선택하세요</h2>
+              <button class="event-title-edit" id="event-title-edit" type="button" aria-label="일정 이름 수정" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 16.8V20h3.2L18.4 8.8l-3.2-3.2L4 16.8Z" />
+                  <path d="m13.6 7.2 3.2 3.2" />
+                </svg>
+              </button>
+              <button class="event-title-edit quick-category-edit" id="quick-category-edit" type="button" aria-label="빠른 등록 수정" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M4 16.8V20h3.2L18.4 8.8l-3.2-3.2L4 16.8Z" />
+                  <path d="m13.6 7.2 3.2 3.2" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="picker-content" id="picker-content"></div>
+      </aside>
+      <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+
+      <p class="app-message" id="app-message" role="status" aria-live="polite" hidden></p>
+    </main>
+
+    <script type="module" src="app.js?v=20261214-github"></script>
+  </body>
+</html>
