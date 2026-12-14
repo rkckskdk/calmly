@@ -433,7 +433,7 @@ function setAppMessage(message, kind = 'info') {
 }
 
 // GitHub 버전: 서버 대신 내 구글 계정의 Apps Script로 요청을 보낸다.
-const DEFAULT_API_URL = '__TIME_API_URL__';
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzMNM4K7ZLZHVldD_OEcL279OOMonyquk39_3EtpoVtZVx-GemwErk_bWqlb_1X6qRD/exec';
 const API_CONNECTION_KEY = 'time-apps-script-connection';
 let calendarMutationRequestChain = Promise.resolve();
 
@@ -441,7 +441,7 @@ function apiConnection() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(API_CONNECTION_KEY) || 'null');
     if (!saved?.key) return null;
-    const url = saved.url || (DEFAULT_API_URL.startsWith('https://') ? DEFAULT_API_URL : '');
+    const url = DEFAULT_API_URL.startsWith('https://') ? DEFAULT_API_URL : saved.url;
     return url ? { url, key: saved.key } : null;
   } catch {
     return null;
