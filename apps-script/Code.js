@@ -2,7 +2,7 @@
  * Time (Calmly) — Google Apps Script 서버
  * 마누스 server.js/db.js를 Apps Script로 옮긴 버전입니다.
  * - 화면(GitHub Pages)은 doPost로 API를 호출합니다.
- * - 5분마다 gapWatch()가 미기록 알림·45분 수업 자동 60분·오전 10시 계획 저장을 처리합니다.
+ * - 3분마다 gapWatch()가 미기록 알림·45분 수업 자동 60분·오전 10시 계획 저장을 처리합니다.
  * - 알림은 ntfy(https://ntfy.sh)로 보냅니다.
  *
  * 처음 설치: 함수 목록에서 setup을 실행한 뒤 실행 로그의 연결 링크를 사용하세요.
@@ -853,13 +853,19 @@ function runGapWatchForConnection(connection) {
   };
 }
 
-/** 5분마다 실행되는 트리거 함수 */
+var WATCH_EVERY_MINUTES = 3;
+
+/** 1분마다 불리고, 3분마다(KST 00·03·06…분) 실제 확인을 한다. */
 function gapWatch() {
   var started = kstParts(new Date());
   var startedMinute = Number(started.hour) * 60 + Number(started.minute);
   if (startedMinute >= 60 && startedMinute < 7 * 60) return { ok: true, skipped: 'night' };
+  if (startedMinute % WATCH_EVERY_MINUTES !== 0) return { ok: true, skipped: 'interval' };
   try {
     var result = runGapWatchForConnection(getConnection());
+    console.log('확인 ' + started.hour + ':' + started.minute + ' · 빈 시간 ' + result.activeGaps + '개 · 알림 ' + result.sent + '건' +
+      (result.upcomingGapStart ? ' · 곧 빔 ' + result.upcomingGapStart : '') + (result.notificationsDeferredForPlan ? ' · 계획 중이라 보류' : '') +
+      (result.autoLessons.extended ? ' · 수업 연장 ' + result.autoLessons.extended : '') + (result.morningPlanSnapshotCaptured ? ' · 10시 계획 저장' : ''));
     return { ok: true, result: result };
   } catch (error) {
     console.error('미기록 감시 실패: ' + error.message);
@@ -1508,7 +1514,7 @@ function randomToken(length) {
 /**
  * 처음 한 번 실행하세요. (웹 앱 배포 후)
  * - 접속 키와 ntfy 알림 주소를 만들고
- * - 5분마다 도는 감시 작업을 등록하고
+ * - 3분마다 도는 감시 작업을 등록하고
  * - 휴대폰·PC에서 열 연결 링크를 로그에 보여 줍니다.
  */
 function setup() {
@@ -1520,7 +1526,7 @@ function setup() {
   ScriptApp.getProjectTriggers().forEach(function (trigger) {
     if (trigger.getHandlerFunction() === 'gapWatch') ScriptApp.deleteTrigger(trigger);
   });
-  ScriptApp.newTrigger('gapWatch').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('gapWatch').timeBased().everyMinutes(1).create();
   var serviceUrl = ScriptApp.getService().getUrl();
   console.log('캘린더: ' + connection.calendar_name);
   console.log('ntfy 알림 주소: ' + NTFY_SERVER + '/' + config().ntfyTopic);
