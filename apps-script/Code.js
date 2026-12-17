@@ -820,11 +820,11 @@ function runGapWatchForConnection(connection) {
   var sent = 0;
   var query = 'date=' + encodeURIComponent(date);
 
-  function deliver(gapKey, milestone, content) {
+  function deliver(gapKey, milestone, content, gapMinute) {
     if (!claimGapNotification(connection.calendar_id, gapKey, date, milestone)) return;
     var ok = false;
     try {
-      var push = sendDevicePushNotification('TIME', content, { query: query });
+      var push = sendDevicePushNotification('TIME', content, { query: query + '&gap=' + encodeURIComponent(minutesToTime(gapMinute)) });
       ok = push.accepted > 0;
       if (ok) sent += 1;
     } catch (error) {
@@ -834,12 +834,12 @@ function runGapWatchForConnection(connection) {
   }
 
   if (upcomingGapStart !== null && !upcomingPlanDeferral) {
-    deliver(date + ':' + minutesToTime(upcomingGapStart), 1, minutesToTime(upcomingGapStart) + '부터 기록이 비게 됩니다. (5분 이내)');
+    deliver(date + ':' + minutesToTime(upcomingGapStart), 1, minutesToTime(upcomingGapStart) + '부터 기록이 비게 됩니다. (5분 이내)', upcomingGapStart);
   }
   (activePlanDeferral ? [] : gaps).forEach(function (gap) {
     var milestone = notificationMilestoneMinutes(gap.end - gap.start);
     if (!milestone) return;
-    deliver(date + ':' + minutesToTime(gap.start), milestone, '현재 ' + minutesToTime(gap.start) + '부터 ' + (gap.end - gap.start) + '분간 기록이 비어 있는 상태입니다.');
+    deliver(date + ':' + minutesToTime(gap.start), milestone, '현재 ' + minutesToTime(gap.start) + '부터 ' + (gap.end - gap.start) + '분간 기록이 비어 있는 상태입니다.', gap.start);
   });
   return {
     date: date,
@@ -1341,6 +1341,73 @@ function statusPayload() {
   };
 }
 
+/* ───────────────────────── '평소 이 시간' 추천 ───────────────────────── */
+
+var USUAL_WEEKS = 4;
+
+function kstWeekday(date) { return new Date(date + 'T12:00:00+09:00').getUTCDay(); }
+
+function usualSuggestionsForDate(connection, date) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'usual:' + shortKey(connection.calendar_id) + ':' + date;
+  var cached = cache.get(cacheKey);
+  if (cached) { try { return JSON.parse(cached); } catch (error) { /* 다시 계산 */ } }
+  var start = kstDate(new Date(new Date(date + 'T00:00:00+09:00').getTime() - USUAL_WEEKS * 7 * 24 * 60 * 60 * 1000));
+  var events = [];
+  var pageToken = null;
+  do {
+    var url = calendarUrl(connection.calendar_id, '/events') + '?' + queryString({
+      timeMin: dateTimeAt(start, '00:00'), timeMax: dateTimeAt(date, '00:00'),
+      singleEvents: 'true', orderBy: 'startTime', maxResults: '2500', pageToken: pageToken
+    });
+    var page = fetchJson(url, { headers: authHeaders() });
+    Array.prototype.push.apply(events, page.items || []);
+    pageToken = page.nextPageToken || null;
+  } while (pageToken);
+  var weekday = kstWeekday(date);
+  var context = calendarColorContext(connection);
+  var counts = {};
+  events.forEach(function (event) {
+    if (!(event.start && event.start.dateTime) || !(event.end && event.end.dateTime) || event.transparency === 'transparent' || isHiddenOvernightMemo(event)) return;
+    var title = normalizedTitle(event.summary);
+    if (!title) return;
+    var startDay = kstDate(new Date(event.start.dateTime));
+    var days = [startDay];
+    var endDay = kstDate(new Date(new Date(event.end.dateTime).getTime() - 1));
+    if (endDay !== startDay) days.push(endDay);
+    days.forEach(function (day) {
+      if (kstWeekday(day) !== weekday) return;
+      var interval = eventIntervalForDate(event, day);
+      if (!interval) return;
+      for (var slot = Math.floor(interval.start / 30); slot * 30 < interval.end && slot < 48; slot += 1) {
+        if (slot * 30 < interval.start) continue;
+        var bucket = counts[slot] || (counts[slot] = {});
+        var item = bucket[title] || (bucket[title] = { days: {}, colors: {} });
+        item.days[day] = true;
+        var colorId = event.colorId || 'default';
+        item.colors[colorId] = (item.colors[colorId] || 0) + 1;
+      }
+    });
+  });
+  var slots = {};
+  Object.keys(counts).forEach(function (slot) {
+    var best = null;
+    Object.keys(counts[slot]).forEach(function (title) {
+      var item = counts[slot][title];
+      var count = Object.keys(item.days).length;
+      if (count < 2) return;
+      if (!best || count > best.count) {
+        var colorId = Object.keys(item.colors).sort(function (a, b) { return item.colors[b] - item.colors[a]; })[0];
+        best = { title: title, count: count, colorId: colorId, color: colorId === 'default' ? context.defaultColor : ((context.palette[colorId] && context.palette[colorId].background) || context.defaultColor) };
+      }
+    });
+    if (best) slots[slot] = best;
+  });
+  var result = { date: date, weeks: USUAL_WEEKS, slots: slots };
+  try { cache.put(cacheKey, JSON.stringify(result), 6 * 60 * 60); } catch (error) { /* 캐시 실패 무시 */ }
+  return result;
+}
+
 /* ───────────────────────── API 라우터 ───────────────────────── */
 
 function respond(status, body) { return { status: status, body: body }; }
@@ -1410,6 +1477,11 @@ function routeRequest(method, path, query, body) {
       mutationSummary: getCalendarMutationSummary(),
       profile: profileForSelectedCalendar(eventConnection)
     }));
+  }
+  if (method === 'GET' && path === '/api/calendar/usual') {
+    var usualDate = typeof query.date === 'string' ? query.date : '';
+    if (!isValidDate(usualDate)) return respond(400, { error: '날짜 형식이 올바르지 않습니다.' });
+    return respond(200, usualSuggestionsForDate(getConnection(), usualDate));
   }
   if (method === 'GET' && path === '/api/calendar/comparison') {
     var comparisonDate = typeof query.date === 'string' ? query.date : '';
