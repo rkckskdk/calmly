@@ -1471,6 +1471,19 @@ function renderCategoryPicker() {
     state.category = { mode: 'custom', prefix: '' };
     renderPicker();
   }, 'subtle-button'));
+  const selection = state.selection;
+  if (!isEditing && !isAddingParallel && selection) {
+    const cached = usualByDate.get(selection.date);
+    const suggestion = cached && typeof cached.then !== 'function' ? cached[String(selection.index)] : null;
+    if (suggestion) pickerContent.append(usualSuggestionNode(suggestion));
+    else if (!cached || typeof cached.then === 'function') {
+      void loadUsual(selection.date).then((slots) => {
+        const found = slots[String(selection.index)];
+        const stillHere = state.selection === selection && !pickerDrawer.hidden && !state.category && !state.eventAction && !state.quickCategoryEditing;
+        if (found && stillHere && !pickerContent.querySelector('.usual-suggestion')) pickerContent.prepend(usualSuggestionNode(found));
+      });
+    }
+  }
   if (isEditing || isAddingParallel) {
     const copy = document.createElement('p');
     copy.className = 'drawer-copy';
@@ -3174,8 +3187,51 @@ function handleConnectionOutcome() {
 }
 
 function handleInitialDeepLink() {
-  const requestedDate = new URLSearchParams(window.location.search).get('date');
+  const params = new URLSearchParams(window.location.search);
+  const requestedDate = params.get('date');
   if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) state.date = requestedDate;
+  const gap = params.get('gap');
+  if (requestedDate && gap && /^([01]\d|2[0-3]):[0-5]\d$/.test(gap)) {
+    const [hour, minute] = gap.split(':').map(Number);
+    state.pendingGap = { date: state.date, minute: hour * 60 + minute };
+  }
+}
+
+// 알림을 누르고 들어오면 그 빈 시간으로 가서 빠른 등록을 바로 연다.
+async function openPendingGap() {
+  const pending = state.pendingGap;
+  if (!pending) return;
+  state.pendingGap = null;
+  window.history.replaceState({}, '', window.location.pathname);
+  if (!timelineView(pending.date)) return;
+  await new Promise((resolve) => window.setTimeout(resolve, 500));
+  const index = Math.min(SLOT_COUNT - 1, Math.ceil(pending.minute / SLOT_MINUTES));
+  const dayIndex = timelineDayIndex(pending.date);
+  if (dayIndex >= 0) setProgrammaticTimelineScroll(Math.max(0, dayIndex * DAY_HEIGHT + index * ROW_HEIGHT - timelineScroll.clientHeight * 0.36));
+  if (eventConflicts(index, null, pending.date).length) return;
+  selectSlot(index, pending.date);
+}
+
+// '평소 이 시간' 추천: 최근 4주 같은 요일·같은 시간에 2번 이상 한 일
+const usualByDate = new Map();
+
+function loadUsual(date) {
+  if (!usualByDate.has(date)) {
+    usualByDate.set(date, request(`/api/calendar/usual?date=${encodeURIComponent(date)}`)
+      .then((result) => { usualByDate.set(date, result?.slots || {}); return result?.slots || {}; })
+      .catch(() => { usualByDate.delete(date); return {}; }));
+  }
+  return usualByDate.get(date);
+}
+
+function usualSuggestionNode(suggestion) {
+  const wrap = document.createElement('div');
+  wrap.className = 'usual-suggestion';
+  const label = document.createElement('p');
+  label.className = 'usual-label';
+  label.textContent = '평소 이 시간';
+  wrap.append(label, pickerButton(suggestion.title, () => beginResolution(suggestion.title, null, null, suggestion.colorId || 'default'), 'choice-button', suggestion.color || calendarColorForId(suggestion.colorId || 'default')));
+  return wrap;
 }
 
 connectButton.addEventListener('click', () => {
@@ -3689,6 +3745,7 @@ async function initialize() {
   handleConnectionOutcome();
   captureConnectionFromLocation();
   await refreshConnectionState();
+  await openPendingGap();
   window.setInterval(() => {
     if (timelineDayIndex(dateKey(new Date())) >= 0) {
       renderMissingIntervals();

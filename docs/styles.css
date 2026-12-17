@@ -1871,3 +1871,17 @@ a.ntfy-subscribe {
   font: inherit;
   font-size: 13px;
 }
+
+/* '평소 이 시간' 추천 한 줄 */
+.usual-suggestion {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.usual-label {
+  margin: 0;
+  color: #8a8a8a;
+  font-size: 11px;
+  letter-spacing: -0.01em;
+}
