@@ -1885,3 +1885,28 @@ a.ntfy-subscribe {
   font-size: 11px;
   letter-spacing: -0.01em;
 }
+
+/* 빠른 등록 편집: 현재 위치와 위로 가기 */
+.quick-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.quick-edit-head .drawer-copy {
+  margin: 0;
+}
+
+.quick-edit-up {
+  flex: none;
+  width: auto;
+  padding: 0 12px;
+}
+
+.custom-save-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #8a8a8a;
+}

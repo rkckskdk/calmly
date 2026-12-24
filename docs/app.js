@@ -1341,6 +1341,7 @@ function detailCategoryPickerButton(category) {
 }
 
 function detailsCategoryPath(category, parent) {
+  if (category?.id && categoryById(category.id)) return categoryRecordTitle(category);
   const categories = [];
   let details = { category, parent };
   while (details?.category) {
@@ -1704,7 +1705,7 @@ function chooseCategory(category) {
     renderPicker();
     return;
   }
-  if (category.children?.length || !isGrayQuickCategory(category)) {
+  if (category.children?.length || (!category.title && category.prefix)) {
     state.category = {
       mode: 'details',
       category,
@@ -1713,11 +1714,13 @@ function chooseCategory(category) {
     renderPicker();
     return;
   }
-  beginResolution(category.title || category.prefix, category.id, null, categoryColorId(category));
+  beginResolution(categoryRecordTitle(category), category.id, null, categoryColorId(category));
 }
 
 function renderDetailsPicker() {
-  const { category, parent } = state.category;
+  const { parent } = state.category;
+  const category = categoryById(state.category.category.id) || state.category.category;
+  state.category.category = category;
   if (canEditQuickCategories()) quickCategoryEditButton.hidden = false;
   const stack = document.createElement('div');
   stack.className = 'choice-stack';
@@ -1729,7 +1732,7 @@ function renderDetailsPicker() {
   for (const child of sortedCategories(category.children || [])) children.append(detailCategoryPickerButton(child));
   children.append(pickerButton('/ 직접 입력', () => {
     state.pendingCategoryId = null;
-    state.category = { mode: 'custom', prefix: detailPrefix, colorId: categoryColorId(category) };
+    state.category = { mode: 'custom', prefix: detailPrefix, colorId: categoryColorId(category), scopeId: category.id, back: state.category };
     renderPicker();
   }, 'subtle-button detail-child-button'));
   if (children.childElementCount) stack.append(children);
@@ -1903,10 +1906,31 @@ function renderCustomPicker() {
       input.focus();
       return;
     }
-    beginResolution(title, null, null, state.category.colorId);
+    const { scopeId, back, colorId } = state.category;
+    if (scopeId && detail) rememberCustomDetail(scopeId, detail, title, colorId);
+    if (back) state.category = back;
+    beginResolution(title, null, null, colorId);
   });
   pickerContent.append(copy, form);
+  if (state.category.back) {
+    const hint = document.createElement('p');
+    hint.className = 'drawer-copy custom-save-hint';
+    hint.textContent = '입력한 세부사항은 다음부터 버튼으로 나와요.';
+    pickerContent.append(hint, pickerButton('이전', () => { state.category = state.category.back; renderPicker(); }, 'subtle-button'));
+  }
   queueMicrotask(() => input.focus());
+}
+
+// '직접 입력'한 세부사항을 그 단계의 하위 버튼으로 저장한다(같은 이름이 있으면 그대로 둔다).
+function rememberCustomDetail(scopeId, label, title, colorId) {
+  ensureEditableQuickCategories();
+  const scope = categoryById(scopeId, state.profile.categories);
+  if (!scope) return;
+  const clean = sanitizeQuickCategoryTitle(label);
+  if (!clean || clean.includes('/') || (scope.children || []).some((child) => child.label === clean)) return;
+  const nextItem = { id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, label: clean, title, colorId: colorId || categoryColorId(scope) };
+  state.profile.categories = appendQuickCategoryToScope(state.profile.categories, scopeId, nextItem);
+  void saveQuickCategories().catch((error) => setAppMessage(error.message, 'error'));
 }
 
 function beginResolution(title, categoryId = null, travel = null, colorId = undefined) {
@@ -1931,6 +1955,27 @@ function beginResolution(title, categoryId = null, travel = null, colorId = unde
   }
   state.pendingTitle = title;
   resolveSchedule('create');
+}
+
+// 트리에서 루트부터 이 항목까지의 경로
+function categoryTrail(categoryId, items = currentCategories(), trail = []) {
+  for (const category of items || []) {
+    const next = [...trail, category];
+    if (category.id === categoryId) return next;
+    const found = categoryTrail(categoryId, category.children || [], next);
+    if (found) return found;
+  }
+  return null;
+}
+
+// 이 버튼을 눌렀을 때 캘린더에 들어갈 제목. 예: 미팅 / 김원태 / 주간 미팅
+function categoryRecordTitle(category, items = currentCategories()) {
+  const trail = categoryTrail(category?.id, items) || [category];
+  let path = '';
+  for (const node of trail) {
+    path = node.title || node.prefix || (path ? `${path} / ${node.label}` : node.label);
+  }
+  return path;
 }
 
 function categoryById(categoryId, items = currentCategories()) {
@@ -3344,12 +3389,28 @@ function quickCategoryEditScope() {
 }
 
 function quickCategoryEditItems() {
-  return quickCategoryEditScope()?.children || state.profile?.categories || [];
+  const scope = quickCategoryEditScope();
+  return scope ? (scope.children || []) : (state.profile?.categories || []);
 }
 
 function renderQuickCategoryEditor() {
   ensureEditableQuickCategories();
   quickCategoryEditButton.hidden = false;
+  const scope = quickCategoryEditScope();
+  const head = document.createElement('div');
+  head.className = 'quick-edit-head';
+  const where = document.createElement('p');
+  where.className = 'drawer-copy';
+  where.textContent = scope ? `편집 중: ${categoryRecordTitle(scope, state.profile.categories)}` : '편집 중: 첫 화면 버튼';
+  head.append(where);
+  if (scope) {
+    const trail = categoryTrail(scope.id, state.profile.categories) || [];
+    head.append(pickerButton('‹ 위로', () => {
+      state.quickCategoryEditScopeId = trail.length > 1 ? trail[trail.length - 2].id : null;
+      renderPicker();
+    }, 'subtle-button quick-edit-up'));
+  }
+  pickerContent.append(head);
   const stack = document.createElement('div');
   stack.className = 'choice-stack quick-category-edit-grid';
   appendEditableCategoryButtons(stack, quickCategoryEditItems());
@@ -3394,7 +3455,8 @@ function renderQuickCategoryEditForm(target) {
   const form = document.createElement('form'); form.className = 'quick-category-edit-form';
   const input = document.createElement('input'); input.type = 'text'; input.maxLength = 180; input.placeholder = '일정 이름'; input.value = item?.label || ''; input.setAttribute('aria-label', '빠른 등록 이름');
   const editableColors = editableCalendarColorOptions();
-  const currentColorId = item ? categoryColorId(item) : 'default';
+  const parentScope = quickCategoryEditScope();
+  const currentColorId = item ? categoryColorId(item) : (parentScope ? categoryColorId(parentScope) : 'default');
   let selectedColorId = editableColors.some((option) => option.id === currentColorId) ? currentColorId : 'default';
   const colorChoices = document.createElement('div'); colorChoices.className = 'event-color-row quick-category-edit-colors';
   for (const option of editableColors) {
@@ -3417,7 +3479,7 @@ function renderQuickCategoryEditForm(target) {
     else {
       const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const scope = quickCategoryEditScope();
-      const prefix = scope?.prefix || scope?.title || scope?.label || '';
+      const prefix = scope ? categoryRecordTitle(scope, state.profile.categories) : '';
       const title = prefix ? `${prefix} / ${label}` : label;
       const nextItem = { id, label, title, colorId: selectedColorId };
       state.profile.categories = appendQuickCategoryToScope(state.profile.categories, scope?.id || null, nextItem);
@@ -3427,7 +3489,16 @@ function renderQuickCategoryEditForm(target) {
     void saveQuickCategories().catch((error) => setAppMessage(error.message, 'error'));
   });
   form.append(input, save);
-  pickerContent.append(form, colorChoices, pickerButton('이전', () => {
+  pickerContent.append(form, colorChoices);
+  if (item) {
+    const childCount = item.children?.length || 0;
+    pickerContent.append(pickerButton(childCount ? `하위 항목 편집 (${childCount}개) ›` : '하위 항목 추가 ›', () => {
+      state.quickCategoryEditScopeId = item.id;
+      state.quickCategoryEditTarget = null;
+      renderPicker();
+    }, 'subtle-button'));
+  }
+  pickerContent.append(pickerButton('이전', () => {
     state.quickCategoryEditTarget = null;
     renderPicker();
   }, 'subtle-button'));
@@ -3503,7 +3574,7 @@ function updateQuickCategoryButton(items, id, label, colorId) {
   return (items || []).map((item) => {
     const next = { ...item };
     if (item.id === id) {
-      const previousPath = item.prefix || item.title || item.label;
+      const previousPath = categoryRecordTitle(item, state.profile?.categories || items);
       const nextPath = renameQuickCategoryPath(previousPath, label);
       return renameQuickCategoryBranch(next, previousPath, nextPath, label, colorId);
     }
