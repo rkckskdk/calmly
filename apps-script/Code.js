@@ -1238,14 +1238,19 @@ function loadHistoricalCalendarEvents(connection, window) {
   return events;
 }
 
-function sanitizeProfileCategories(items, depth, seen) {
+function sanitizeProfileCategories(items, depth, seen, parentPath) {
   depth = depth || 0;
   seen = seen || {};
+  parentPath = parentPath || '';
   if (!Array.isArray(items) || depth > 5) return [];
   var result = [];
   items.slice(0, 80).forEach(function (item) {
     var label = normalizedProfileTitle(item && item.label);
     var title = normalizedProfileTitle(item && item.title);
+    var prefix = normalizedProfileTitle(item && item.prefix);
+    var path = parentPath ? parentPath + ' / ' + label : label;
+    // 예전 저장분 복구: 하위 항목의 제목이 자기 이름만 남은 경우 전체 경로로 고친다.
+    if (depth > 0 && title && title === label && title.indexOf('/') < 0) title = path;
     var rawId = String((item && item.id) || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
     var id = rawId || customCategoryId(title || label);
     if (!label || seen[id]) return;
@@ -1257,10 +1262,12 @@ function sanitizeProfileCategories(items, depth, seen) {
     var analysisLastUsedAt = Math.max(0, Math.floor(Number((item && item.analysisLastUsedAt) || 0)));
     if (analysisCount) node.analysisCount = analysisCount;
     if (analysisLastUsedAt) node.analysisLastUsedAt = analysisLastUsedAt;
-    var children = sanitizeProfileCategories(item && item.children, depth + 1, seen);
+    var ownPath = title || prefix || path;
+    var children = sanitizeProfileCategories(item && item.children, depth + 1, seen, ownPath);
     if (children.length) node.children = children;
+    if (prefix && !title) node.prefix = prefix;
     if (title) node.title = title;
-    else if (!children.length) node.title = label;
+    else if (!children.length) node.title = prefix || path;
     result.push(node);
   });
   return result;
@@ -1272,6 +1279,7 @@ function getUserScheduleProfile() {
 
 function profileForSelectedCalendar(connection) {
   var profile = getUserScheduleProfile();
+  if (Array.isArray(profile.categories) && profile.categories.length) profile = Object.assign({}, profile, { categories: sanitizeProfileCategories(profile.categories) });
   var calendarId = connection ? connection.calendar_id : config().calendarId;
   var matches = !profile.sourceCalendarId || profile.sourceCalendarId === calendarId;
   if (!matches) return Object.assign({}, profile, { categories: [], useDefaultCategories: true, sourceCalendarMatches: false });
