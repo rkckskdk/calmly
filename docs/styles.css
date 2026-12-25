@@ -1915,3 +1915,22 @@ a.ntfy-subscribe {
   background: rgb(255 255 255 / 14%);
   transition: top 80ms ease, height 80ms ease;
 }
+
+.app-message.has-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+}
+
+.app-message-action {
+  flex: none;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 16%);
+  color: #ffffff;
+  font: inherit;
+  cursor: pointer;
+}

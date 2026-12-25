@@ -204,6 +204,7 @@ const state = {
 let eventDragState = null;
 let suppressEventClickUntil = 0;
 let suppressGridClickUntil = 0;
+let lastResolvePayload = null;
 let slotDragState = null;
 const SLOT_DRAG_HOLD_MS = 320;
 let timelineMomentumFrame = null;
@@ -426,6 +427,7 @@ function setAppMessage(message, kind = 'info') {
     appMessage.hidden = true;
     return;
   }
+  appMessage.classList.remove('has-action');
   appMessage.textContent = message;
   appMessage.dataset.kind = kind;
   appMessage.hidden = false;
@@ -1725,7 +1727,54 @@ function chooseCategory(category) {
     renderPicker();
     return;
   }
-  beginResolution(categoryRecordTitle(category), category.id, null, categoryColorId(category));
+  const title = categoryRecordTitle(category);
+  lastResolvePayload = null;
+  beginResolution(title, category.id, null, categoryColorId(category));
+  if (lastResolvePayload?.action === 'create' && lastResolvePayload.title === title) offerDetailToast(category, lastResolvePayload);
+}
+
+// 하위 항목이 없는 버튼은 바로 기록하고, 아래 알림에서 '+ 세부'를 누르면 세부사항을 붙일 수 있다.
+function offerDetailToast(category, payload) {
+  const label = document.createElement('span');
+  label.textContent = `${payload.title} 기록`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'app-message-action';
+  button.textContent = '+ 세부';
+  button.addEventListener('click', () => {
+    appMessage.hidden = true;
+    openDetailForCreated(category, payload);
+  });
+  appMessage.replaceChildren(label, button);
+  appMessage.dataset.kind = 'info';
+  appMessage.classList.add('has-action');
+  appMessage.hidden = false;
+  window.clearTimeout(setAppMessage.timeout);
+  setAppMessage.timeout = window.setTimeout(() => {
+    appMessage.hidden = true;
+    appMessage.classList.remove('has-action');
+  }, 6000);
+}
+
+function findCreatedEvent(payload) {
+  const items = timelineView(payload.date)?.items || [];
+  const start = dateTimeAt(payload.date, payload.startTime);
+  return items.find((item) => item.id === payload.clientEventId)
+    || items.find((item) => item.title === payload.title && new Date(item.start).getTime() === new Date(start).getTime())
+    || null;
+}
+
+function openDetailForCreated(category, payload) {
+  const event = findCreatedEvent(payload);
+  if (!event) {
+    setAppMessage('방금 기록한 일정을 찾지 못했어요. 일정을 눌러 이름을 바꿔 주세요.', 'error');
+    return;
+  }
+  selectExistingEvent(event, payload.date);
+  state.eventTarget = event;
+  state.eventAction = 'edit';
+  state.category = { mode: 'custom', prefix: payload.title, colorId: payload.colorId, scopeId: category.id, back: null, saveHint: true };
+  renderPicker();
 }
 
 function renderDetailsPicker() {
@@ -1923,6 +1972,12 @@ function renderCustomPicker() {
     beginResolution(title, null, null, colorId);
   });
   pickerContent.append(copy, form);
+  if (state.category.saveHint && !state.category.back) {
+    const hint = document.createElement('p');
+    hint.className = 'drawer-copy custom-save-hint';
+    hint.textContent = '입력한 세부사항은 다음부터 버튼으로 나와요.';
+    pickerContent.append(hint);
+  }
   if (state.category.back) {
     const hint = document.createElement('p');
     hint.className = 'drawer-copy custom-save-hint';
@@ -2231,6 +2286,7 @@ function resolveSchedule(action) {
     if (action === 'create' && selectionSpan() > 1) payload.slotCount = selectionSpan();
   }
   if (action === 'move') payload.createdClientEventId = nextPendingEventId();
+  lastResolvePayload = payload;
   markCalendarMutationIntent();
   beginOptimisticMutation(payload);
   closePicker();
