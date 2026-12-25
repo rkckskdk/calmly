@@ -203,6 +203,9 @@ const state = {
 };
 let eventDragState = null;
 let suppressEventClickUntil = 0;
+let suppressGridClickUntil = 0;
+let slotDragState = null;
+const SLOT_DRAG_HOLD_MS = 320;
 let timelineMomentumFrame = null;
 const queuedCalendarMutationJobs = new Map();
 const pendingDeletedEventIds = new Map();
@@ -1104,6 +1107,11 @@ function formatDuration(minutes) {
   return rest ? `${hours}시간 ${rest}분` : `${hours}시간`;
 }
 
+function selectionSpan() {
+  const span = state.selection?.span;
+  return Number.isInteger(span) && span > 1 ? span : 1;
+}
+
 function renderSelection() {
   selectionLayer.replaceChildren();
   if (!state.selection) return;
@@ -1117,9 +1125,9 @@ function renderSelection() {
     : selectedInterval?.start ?? state.selection.index * SLOT_MINUTES;
   const selectionDuration = state.moveMode && selectedEvent
     ? Math.max(1, eventDurationMinutes(selectedEvent))
-    : selectedInterval ? Math.max(1, selectedInterval.end - selectedInterval.start) : SLOT_MINUTES;
+    : selectedInterval ? Math.max(1, selectedInterval.end - selectedInterval.start) : selectionSpan() * SLOT_MINUTES;
   const marker = document.createElement('div');
-  marker.className = state.moveMode ? 'selection-marker is-move-target' : 'selection-marker';
+  marker.className = state.moveMode ? 'selection-marker is-move-target' : slotDragState?.active ? 'selection-marker is-dragging' : 'selection-marker';
   marker.style.top = `${dayIndex * DAY_HEIGHT + selectionStart / SLOT_MINUTES * ROW_HEIGHT}px`;
   marker.style.height = `${selectionDuration / SLOT_MINUTES * ROW_HEIGHT}px`;
   selectionLayer.append(marker);
@@ -1379,7 +1387,10 @@ function appendCategoryButtons(container, items, groupByColor = false) {
 
 function renderPicker() {
   if (!state.selection) return;
-  pickerTime.textContent = timeRangeForSlot(state.selection.index);
+  const span = selectionSpan();
+  pickerTime.textContent = span > 1
+    ? `${timeForSlot(state.selection.index)}–${timeForMinutes(Math.min(24 * 60, (state.selection.index + span) * SLOT_MINUTES))} · ${formatDuration(span * SLOT_MINUTES)}`
+    : timeRangeForSlot(state.selection.index);
   pickerTime.classList.remove('is-event-title');
   pickerDrawer.classList.remove('is-event-detail');
   eventTitleEditButton.hidden = true;
@@ -2081,7 +2092,7 @@ function beginOptimisticMutation(payload) {
     view.items = view.items.filter((item) => item.id !== event.id);
   };
   const sourceStart = dateTimeAt(payload.date, payload.startTime);
-  const sourceEnd = addMinutesToDateTime(sourceStart, SLOT_MINUTES);
+  const sourceEnd = addMinutesToDateTime(sourceStart, SLOT_MINUTES * (payload.slotCount || 1));
 
   if (payload.action === 'create' || payload.action === 'parallel') {
     addEvent(pendingEvent(payload, sourceStart, sourceEnd));
@@ -2215,7 +2226,10 @@ function resolveSchedule(action) {
     payload.destinationDate = state.moveMode?.destinationDate || operationDate;
   }
   if (action === 'adjust_duration') payload.durationMinutes = state.durationMinutes;
-  if (action === 'create' || action === 'parallel') payload.clientEventId = nextPendingEventId();
+  if (action === 'create' || action === 'parallel') {
+    payload.clientEventId = nextPendingEventId();
+    if (action === 'create' && selectionSpan() > 1) payload.slotCount = selectionSpan();
+  }
   if (action === 'move') payload.createdClientEventId = nextPendingEventId();
   markCalendarMutationIntent();
   beginOptimisticMutation(payload);
@@ -3762,9 +3776,127 @@ timeAxis.addEventListener('click', (event) => {
 });
 
 scheduleGrid.addEventListener('click', (event) => {
+  if (Date.now() < suppressGridClickUntil) {
+    event.preventDefault();
+    return;
+  }
   const button = event.target.closest('[data-slot]');
   if (button) selectSlot(Number(button.dataset.slot), button.dataset.day);
 });
+
+// 빈 칸을 길게 누른 뒤 위아래로 쓸어서 여러 칸을 한 번에 선택
+function slotDragRange(drag, pointerEvent) {
+  const point = slotFromPointer(pointerEvent);
+  let current = point.date === drag.date ? point.index : (state.timelineDates.indexOf(point.date) > state.timelineDates.indexOf(drag.date) ? SLOT_COUNT - 1 : 0);
+  let start = drag.anchor;
+  let end = drag.anchor;
+  const step = current >= drag.anchor ? 1 : -1;
+  for (let index = drag.anchor + step; step > 0 ? index <= current : index >= current; index += step) {
+    if (eventConflicts(index, null, drag.date).length) break;
+    if (step > 0) end = index; else start = index;
+  }
+  return { start, span: end - start + 1 };
+}
+
+function updateSlotDragSelection(pointerEvent) {
+  const drag = slotDragState;
+  const range = slotDragRange(drag, pointerEvent);
+  if (state.selection?.index === range.start && selectionSpan() === range.span) return;
+  if (range.span !== (drag.lastSpan || 1)) navigator.vibrate?.(6);
+  drag.lastSpan = range.span;
+  state.selection = { date: drag.date, index: range.start, span: range.span };
+  renderSelection();
+}
+
+function activateSlotDrag(pointerEvent) {
+  const drag = slotDragState;
+  if (!drag || drag.active) return;
+  drag.active = true;
+  if (!pickerDrawer.hidden) closePicker();
+  state.selection = { date: drag.date, index: drag.anchor, span: 1 };
+  if (drag.date !== state.date) focusTimelineDate(drag.date);
+  markTimelineInteraction();
+  stopTimelineMomentum();
+  navigator.vibrate?.(12);
+  renderSelection();
+  if (pointerEvent) updateSlotDragSelection(pointerEvent);
+}
+
+function clearSlotDrag() {
+  if (slotDragState?.holdTimer) window.clearTimeout(slotDragState.holdTimer);
+  slotDragState = null;
+}
+
+scheduleGrid.addEventListener('pointerdown', (pointerEvent) => {
+  if (pointerEvent.pointerType === 'mouse' && pointerEvent.button !== 0) return;
+  if (state.moveMode || eventDragState) return;
+  const button = pointerEvent.target.closest('[data-slot]');
+  if (!button) return;
+  const anchor = Number(button.dataset.slot);
+  const date = button.dataset.day;
+  if (!Number.isInteger(anchor) || !timelineView(date) || eventConflicts(anchor, null, date).length) return;
+  clearSlotDrag();
+  slotDragState = {
+    pointerId: pointerEvent.pointerId,
+    pointerType: pointerEvent.pointerType,
+    startX: pointerEvent.clientX,
+    startY: pointerEvent.clientY,
+    anchor,
+    date,
+    active: false,
+    holdTimer: null
+  };
+  if (pointerEvent.pointerType !== 'mouse') {
+    slotDragState.holdTimer = window.setTimeout(() => activateSlotDrag(null), SLOT_DRAG_HOLD_MS);
+  }
+});
+
+scheduleGrid.addEventListener('pointermove', (pointerEvent) => {
+  const drag = slotDragState;
+  if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+  const moved = Math.hypot(pointerEvent.clientX - drag.startX, pointerEvent.clientY - drag.startY);
+  if (!drag.active) {
+    if (drag.pointerType === 'mouse' && moved > 6) {
+      scheduleGrid.setPointerCapture?.(pointerEvent.pointerId);
+      activateSlotDrag(pointerEvent);
+    } else if (drag.pointerType !== 'mouse' && moved > EVENT_SCROLL_THRESHOLD) {
+      clearSlotDrag();
+    }
+    return;
+  }
+  pointerEvent.preventDefault();
+  const bounds = timelineScroll.getBoundingClientRect();
+  if (pointerEvent.clientY < bounds.top + EVENT_DRAG_EDGE_SCROLL_ZONE) timelineScroll.scrollTop -= EVENT_DRAG_EDGE_SCROLL_STEP;
+  else if (pointerEvent.clientY > bounds.bottom - EVENT_DRAG_EDGE_SCROLL_ZONE) timelineScroll.scrollTop += EVENT_DRAG_EDGE_SCROLL_STEP;
+  updateSlotDragSelection(pointerEvent);
+});
+
+function finishSlotDrag(pointerEvent) {
+  const drag = slotDragState;
+  if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+  const wasActive = drag.active;
+  clearSlotDrag();
+  if (!wasActive) return;
+  suppressGridClickUntil = Date.now() + 400;
+  const selection = state.selection;
+  if (!selection) return;
+  selectSlot(selection.index, selection.date, { silent: true });
+  state.selection.span = selection.span;
+  renderSelection();
+  renderPicker();
+}
+
+scheduleGrid.addEventListener('pointerup', finishSlotDrag);
+scheduleGrid.addEventListener('pointercancel', (pointerEvent) => {
+  if (slotDragState?.active) finishSlotDrag(pointerEvent);
+  else clearSlotDrag();
+});
+scheduleGrid.addEventListener('contextmenu', (event) => {
+  if (slotDragState) event.preventDefault();
+});
+timelineScroll.addEventListener('touchmove', (event) => {
+  if (slotDragState?.active && event.cancelable) event.preventDefault();
+}, { passive: false });
 
 eventLayer.addEventListener('pointerdown', handleEventPointerDown);
 eventLayer.addEventListener('pointermove', handleEventPointerMove);

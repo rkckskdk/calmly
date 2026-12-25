@@ -1910,3 +1910,8 @@ a.ntfy-subscribe {
   font-size: 11px;
   color: #8a8a8a;
 }
+
+.selection-marker.is-dragging {
+  background: rgb(255 255 255 / 14%);
+  transition: top 80ms ease, height 80ms ease;
+}
