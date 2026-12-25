@@ -1718,7 +1718,8 @@ function chooseCategory(category) {
     renderPicker();
     return;
   }
-  if (category.children?.length || (!category.title && category.prefix)) {
+  // 하위 항목이 없어도 바로 기록하지 않고 그 단계를 연다(맨 위 버튼으로 그대로 기록, 연필로 하위 버튼 추가).
+  if (state.category?.mode !== 'details' || state.category.category?.id !== category.id) {
     state.category = {
       mode: 'details',
       category,
@@ -1727,10 +1728,7 @@ function chooseCategory(category) {
     renderPicker();
     return;
   }
-  const title = categoryRecordTitle(category);
-  lastResolvePayload = null;
-  beginResolution(title, category.id, null, categoryColorId(category));
-  if (lastResolvePayload?.action === 'create' && lastResolvePayload.title === title) offerDetailToast(category, lastResolvePayload);
+  beginResolution(categoryRecordTitle(category), category.id, null, categoryColorId(category));
 }
 
 // 하위 항목이 없는 버튼은 바로 기록하고, 아래 알림에서 '+ 세부'를 누르면 세부사항을 붙일 수 있다.
