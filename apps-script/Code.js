@@ -934,7 +934,8 @@ function resolveCalendarChange(connection, command) {
   var collectionUrl = calendarUrl(connection.calendar_id, '/events');
 
   if (command.action === 'create' || command.action === 'parallel') {
-    return { created: googleRequest(collectionUrl, 'POST', eventBody(command.title, sourceStart, sourceEnd, travel, {}, command.colorId)) };
+    var createdEnd = command.slotCount > 1 ? addMinutes(sourceStart, 30 * command.slotCount) : sourceEnd;
+    return { created: googleRequest(collectionUrl, 'POST', eventBody(command.title, sourceStart, createdEnd, travel, {}, command.colorId)) };
   }
 
   var eventUrl = calendarUrl(connection.calendar_id, '/events/' + encodeURIComponent(command.eventId));
@@ -1030,6 +1031,7 @@ function commandIsValid(command) {
     (EXISTING_EVENT_ACTIONS.indexOf(command.action) < 0 ||
       (typeof command.eventId === 'string' && command.eventId.length > 0 && (hasTemporaryEventId || (typeof command.etag === 'string' && command.etag.length > 0)))) &&
     (['move', 'relocate'].indexOf(command.action) < 0 || isValidTime(command.moveStartTime)) &&
+    (command.slotCount === undefined || (Math.floor(command.slotCount) === command.slotCount && command.slotCount >= 1 && command.slotCount <= 48)) &&
     (command.action !== 'adjust_duration' || (
       Math.floor(command.durationMinutes) === command.durationMinutes &&
       command.durationMinutes >= 30 && command.durationMinutes <= 24 * 60 && command.durationMinutes % 15 === 0
