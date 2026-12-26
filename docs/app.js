@@ -284,6 +284,21 @@ function timelineView(date = state.date) {
   return state.timelineViews.get(date) || null;
 }
 
+// 잠과 겹치는 주황·빨강·노랑 일정은 메모라서 화면에서 숨긴다(캘린더에는 그대로 있다).
+const MEMO_COLOR_IDS = new Set(['4', '5', '6', '11']);
+function hideSleepMemos(view) {
+  if (!view?.items?.length) return view;
+  const sleeps = view.items.filter((item) => !item.isAllDay && /^잠(\s|\/|$)/.test(item.title || ''));
+  if (!sleeps.length) return view;
+  const items = view.items.filter((item) => {
+    if (item.isAllDay || !MEMO_COLOR_IDS.has(String(item.colorId))) return true;
+    const start = new Date(item.start).getTime();
+    const end = new Date(item.end).getTime();
+    return !sleeps.some((sleep) => new Date(sleep.start).getTime() < end && new Date(sleep.end).getTime() > start);
+  });
+  return items.length === view.items.length ? view : { ...view, items };
+}
+
 function focusTimelineDate(date) {
   state.date = date;
   state.view = timelineView(date);
@@ -2487,7 +2502,7 @@ async function loadDay({ preserveScroll = false, preservePending = true, shouldA
     headerStatus.textContent = '불러오는 중';
     const results = await Promise.all(requestedDates.map(async (date) => [
       date,
-      await request(`/api/calendar/events?date=${encodeURIComponent(date)}`)
+      hideSleepMemos(await request(`/api/calendar/events?date=${encodeURIComponent(date)}`))
     ]));
     if (loadGeneration !== timelineLoadGeneration || interactionGeneration !== timelineInteractionGeneration || scrollGeneration !== timelineScrollGeneration || !shouldApply()) {
       renderMissingIntervals();
